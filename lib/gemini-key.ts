@@ -1,0 +1,1 @@
+export const GEMINI_KEY_STORAGE = "podverdict-gemini-api-key";
