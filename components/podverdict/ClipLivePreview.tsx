@@ -405,7 +405,9 @@ export const ClipLivePreview = forwardRef<ClipLivePreviewHandle, Props>(
                 {quoteText.slice(0, 220)}
               </p>
               {editableLayout && (
-                <span className="pv-filmora-drag-hint">Quote</span>
+                <span className="pv-filmora-drag-hint" aria-hidden>
+                  Drag quote
+                </span>
               )}
             </div>
           )}
@@ -433,9 +435,6 @@ export const ClipLivePreview = forwardRef<ClipLivePreviewHandle, Props>(
               onPointerUp={editableLayout ? endDrag : undefined}
               onPointerCancel={editableLayout ? endDrag : undefined}
             >
-              {editableLayout && (
-                <span className="pv-filmora-drag-hint">Captions</span>
-              )}
               <p
                 className={`pv-caption-style-line is-style-${captionStyle} pv-clip-studio-caption-line`}
               >
@@ -447,8 +446,13 @@ export const ClipLivePreview = forwardRef<ClipLivePreviewHandle, Props>(
                         captionStyle,
                       )
                     : activeCue.text
-                  : "Caption position"}
+                  : "Drag to position · resize in Text tab"}
               </p>
+              {editableLayout && (
+                <span className="pv-filmora-drag-hint" aria-hidden>
+                  Drag caption
+                </span>
+              )}
             </div>
           )}
         </div>

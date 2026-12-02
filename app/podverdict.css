@@ -2491,6 +2491,8 @@
     0 0 0 1px rgba(255, 255, 255, 0.08),
     inset 0 0 0 1px rgba(0, 0, 0, 0.4);
   --pv-caption-scale: 1.4;
+  container-type: inline-size;
+  container-name: pv-clip-frame;
 }
 
 .pv-clip-studio-frame.is-reel {
@@ -2602,7 +2604,6 @@
 
 .pv-clip-studio-caption-line {
   margin: 0;
-  font-size: calc(1.05rem * var(--pv-caption-scale, 1.4));
   line-height: 1.3;
 }
 
@@ -2653,15 +2654,12 @@
 .pv-clip-studio-caption.is-draggable {
   position: absolute;
   z-index: 7;
-  width: auto;
+  width: max-content;
   max-width: 88%;
-  padding: 0.35rem 0.5rem;
+  padding: 0;
   transform: translate(-50%, -50%);
   pointer-events: auto;
-  border-radius: 0.35rem;
-  outline: 1px dashed rgba(255, 255, 255, 0.45);
-  outline-offset: 3px;
-  background: rgba(0, 0, 0, 0.25);
+  background: transparent;
 }
 
 .pv-clip-studio-caption.is-draggable.is-ghost {
@@ -2682,13 +2680,28 @@
 }
 
 .pv-filmora-drag-hint {
-  display: block;
-  margin-bottom: 0.2rem;
-  font-size: 0.58rem;
+  position: absolute;
+  top: -0.95rem;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.2rem;
+  font-size: 0.52rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.pv-clip-studio-caption.is-draggable:hover .pv-filmora-drag-hint,
+.pv-clip-studio-quote-wrap.is-draggable:hover .pv-filmora-drag-hint {
+  opacity: 1;
 }
 
 .pv-filmora-safe-guide {
@@ -2696,8 +2709,14 @@
   inset: 5% 6%;
   z-index: 1;
   pointer-events: none;
-  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border: 1px dashed rgba(255, 255, 255, 0.1);
   border-radius: 0.25rem;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.pv-clip-studio-frame.is-editable:hover .pv-filmora-safe-guide {
+  opacity: 1;
 }
 
 .pv-clip-studio-frame.is-editable .pv-clip-studio-play-hit {
@@ -3620,6 +3639,31 @@
 .is-style-sunset.pv-caption-word-highlight,
 .is-style-ice.pv-caption-word-highlight {
   color: #ffff99;
+}
+
+/* Live studio preview: size tracks slider + scales with frame (not root rem) */
+.pv-clip-studio-frame .pv-clip-studio-caption-line.pv-caption-style-line {
+  font-size: calc(5.4cqi * var(--pv-caption-scale, 1.4));
+}
+
+.pv-clip-studio-frame.is-landscape .pv-clip-studio-caption-line.pv-caption-style-line {
+  font-size: calc(3.6cqi * var(--pv-caption-scale, 1.4));
+}
+
+.pv-clip-studio-frame.is-square .pv-clip-studio-caption-line.pv-caption-style-line {
+  font-size: calc(4.8cqi * var(--pv-caption-scale, 1.4));
+}
+
+.pv-clip-studio-frame
+  .pv-clip-studio-quote-wrap
+  .pv-clip-studio-quote.pv-caption-style-quote {
+  font-size: calc(3.8cqi * var(--pv-caption-scale, 1.4));
+}
+
+.pv-clip-studio-frame.is-landscape
+  .pv-clip-studio-quote-wrap
+  .pv-clip-studio-quote.pv-caption-style-quote {
+  font-size: calc(2.6cqi * var(--pv-caption-scale, 1.4));
 }
 
 .pv-clip-render-preview-frame {
