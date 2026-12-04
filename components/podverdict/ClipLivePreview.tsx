@@ -20,6 +20,10 @@ import {
   type ClipTemplate,
 } from "@/lib/admin";
 import { highlightQuoteWordsHtml } from "@/lib/clipCaptionHighlight";
+import {
+  studioCaptionFontCqi,
+  studioQuoteFontCqi,
+} from "@/lib/clipCaptionPreviewMetrics";
 
 export type ClipLivePreviewHandle = {
   togglePlay: () => void;
@@ -139,6 +143,16 @@ export const ClipLivePreview = forwardRef<ClipLivePreviewHandle, Props>(
     const quotePosX = template.quotePosX ?? 50;
     const quotePosY = template.quotePosY ?? 22;
     const editableLayout = layout === "filmora";
+    const captionFontCqi = studioCaptionFontCqi(
+      aspectRatio,
+      captionStyle,
+      captionScale,
+    );
+    const quoteFontCqi = studioQuoteFontCqi(
+      aspectRatio,
+      captionStyle,
+      captionScale,
+    );
 
     const pointerToPercent = useCallback((clientX: number, clientY: number) => {
       const el = frameRef.current;
@@ -354,7 +368,8 @@ export const ClipLivePreview = forwardRef<ClipLivePreviewHandle, Props>(
         }${editableLayout ? " is-editable" : ""}`}
         style={
           {
-            "--pv-caption-scale": String(captionScale),
+            "--pv-studio-caption-cqi": captionFontCqi.toFixed(3),
+            "--pv-studio-quote-cqi": quoteFontCqi.toFixed(3),
           } as CSSProperties
         }
         onPointerMove={editableLayout ? onFramePointerMove : undefined}

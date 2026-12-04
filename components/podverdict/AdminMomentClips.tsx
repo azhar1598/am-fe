@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocalStorage } from "@mantine/hooks";
 import {
   Download,
   Eye,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { fetchEpisodeBySlug } from "@/lib/api";
+import { fetchEpisodeBySlug, refreshTranscriptMoments } from "@/lib/api";
 import {
   downloadMomentClipAsAdmin,
   fetchMomentClipLivePlan,
@@ -23,10 +24,13 @@ import {
   type CaptionStyleId,
   type ClipTemplate,
 } from "@/lib/admin";
+import { GEMINI_KEY_STORAGE } from "@/lib/gemini-key";
+import { transcriptAvailabilityHint } from "@/lib/transcriptAvailability";
 import type { EpisodeMoment, EpisodeRecord } from "@/lib/types";
 
 import { ClipCaptionStylePreview } from "./ClipCaptionStylePreview";
 import { ClipEditorTimeline } from "./ClipEditorTimeline";
+import { ClipExportLoader } from "./ClipExportLoader";
 import {
   ClipLivePreview,
   type ClipLivePreviewHandle,
@@ -37,6 +41,7 @@ type Props = {
   adminKey: string;
   slug: string;
   title?: string;
+  geminiConfigured?: boolean;
 };
 
 function allMoments(
@@ -54,9 +59,29 @@ export default function AdminMomentClips({
   adminKey,
   slug,
   title,
+  geminiConfigured = false,
 }: Readonly<Props>) {
+  const [storedGeminiKey] = useLocalStorage({
+    key: GEMINI_KEY_STORAGE,
+    defaultValue: "",
+  });
+  const geminiReady =
+    geminiConfigured || Boolean(storedGeminiKey.trim());
+  const openLivePreviewRef = useRef<(moment: EpisodeMoment) => Promise<void>>(
+    () => Promise.resolve(),
+  );
+  const [studioMomentQueued, setStudioMomentQueued] =
+    useState<EpisodeMoment | null>(null);
+
   const [episode, setEpisode] = useState<EpisodeRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [momentsExtractBusy, setMomentsExtractBusy] = useState(false);
+  const [momentsExtractError, setMomentsExtractError] = useState<string | null>(
+    null,
+  );
+  const [momentsExtractNotice, setMomentsExtractNotice] = useState<
+    string | null
+  >(null);
   const [studioError, setStudioError] = useState<string | null>(null);
   const [bedsDir, setBedsDir] = useState("");
   const [bedOptions, setBedOptions] = useState<
@@ -98,6 +123,8 @@ export default function AdminMomentClips({
   const [clipPreviewCacheHint, setClipPreviewCacheHint] = useState<
     string | null
   >(null);
+  const [exportReadyFile, setExportReadyFile] = useState<string | null>(null);
+  const [viewportMode, setViewportMode] = useState<"live" | "export">("live");
   const [lastClipDuration, setLastClipDuration] = useState<number | null>(
     null,
   );
@@ -196,6 +223,55 @@ export default function AdminMomentClips({
     };
   }, [slug]);
 
+  const extractMoments = async () => {
+    const byokKey = storedGeminiKey.trim();
+    if (!geminiReady) {
+      setMomentsExtractError(
+        "Set GEMINI_API_KEY in backend/.env (restart server) or add a Gemini key on the PodVerdict home page.",
+      );
+      return;
+    }
+    setMomentsExtractBusy(true);
+    setMomentsExtractError(null);
+    setMomentsExtractNotice(null);
+    try {
+      const result = await refreshTranscriptMoments(slug, byokKey);
+      if (!result.ok) {
+        setMomentsExtractError(result.message ?? "Could not extract moments.");
+        if (result.episode) setEpisode(result.episode);
+        return;
+      }
+      setEpisode(result.episode);
+      const tm = result.episode.analysis.transcriptMoments;
+      if (tm?.source === "unavailable") {
+        setMomentsExtractError(
+          result.notice ??
+            tm.unavailableDetail ??
+            "Couldn't find lines and moments for this video.",
+        );
+        return;
+      }
+      const found = tm ? allMoments(tm) : [];
+      if (found.length === 0) {
+        setMomentsExtractError(
+          result.notice ?? "No verified highlight lines for this transcript.",
+        );
+        return;
+      }
+      setMomentsExtractNotice(
+        result.notice ??
+          `Found ${found.length} moment${found.length === 1 ? "" : "s"} — opening clip studio…`,
+      );
+      setStudioMomentQueued(found[0]!);
+    } catch (err) {
+      setMomentsExtractError(
+        err instanceof Error ? err.message : "Extraction failed.",
+      );
+    } finally {
+      setMomentsExtractBusy(false);
+    }
+  };
+
   useEffect(() => {
     return () => {
       if (bedPreviewUrl) URL.revokeObjectURL(bedPreviewUrl);
@@ -213,7 +289,14 @@ export default function AdminMomentClips({
   useEffect(() => {
     clearClipPreview();
     setClipPreviewCacheHint(null);
+    setViewportMode("live");
   }, [template, clearClipPreview]);
+
+  useEffect(() => {
+    if (!clipPreview && viewportMode === "export") {
+      setViewportMode("live");
+    }
+  }, [clipPreview, viewportMode]);
 
   const activeBedTrackId =
     template?.mixBed === true
@@ -296,7 +379,12 @@ export default function AdminMomentClips({
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(objectUrl);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  };
+
+  const downloadClipPreview = () => {
+    if (!clipPreview) return;
+    saveBlob(clipPreview.blob, clipPreview.fileName);
   };
 
   const persistTemplate = async () => {
@@ -338,6 +426,7 @@ export default function AdminMomentClips({
     setLivePlanBusyAt(moment.timestampSeconds);
     setClipError(null);
     setLiveMoment(moment);
+    setViewportMode("live");
     try {
       const result = await fetchMomentClipLivePlan(slug, adminKey, {
         timestampSeconds: moment.timestampSeconds,
@@ -364,12 +453,21 @@ export default function AdminMomentClips({
       setLivePlanBusyAt(null);
     }
   };
+  openLivePreviewRef.current = openLivePreview;
 
-  const previewClip = async (moment: EpisodeMoment) => {
+  useEffect(() => {
+    if (!studioMomentQueued || !template) return;
+    const moment = studioMomentQueued;
+    setStudioMomentQueued(null);
+    void openLivePreviewRef.current(moment);
+  }, [studioMomentQueued, template]);
+
+  const exportMp4 = async (moment: EpisodeMoment) => {
     const payload = clipPayload(moment);
     if (!payload) return;
     setPreviewBusyAt(moment.timestampSeconds);
     setClipError(null);
+    setExportReadyFile(null);
     clearClipPreview();
     setClipPreviewCacheHint(null);
     try {
@@ -388,6 +486,9 @@ export default function AdminMomentClips({
         blob: result.blob,
         renderedCaptionScale: bakedScale,
       });
+      setViewportMode("export");
+      setExportReadyFile(result.fileName);
+      saveBlob(result.blob, result.fileName);
       if (result.durationSeconds != null) {
         setLastClipDuration(result.durationSeconds);
       }
@@ -402,12 +503,14 @@ export default function AdminMomentClips({
       );
     } catch (err) {
       setClipError(
-        err instanceof Error ? err.message : "Preview failed.",
+        err instanceof Error ? err.message : "Export failed.",
       );
     } finally {
       setPreviewBusyAt(null);
     }
   };
+
+  const previewClip = exportMp4;
 
   const exportClip = async (moment: EpisodeMoment) => {
     if (
@@ -439,6 +542,7 @@ export default function AdminMomentClips({
 
   const tm = episode?.analysis.transcriptMoments;
   const moments = tm ? allMoments(tm) : [];
+  const transcriptHint = transcriptAvailabilityHint(episode?.analysis);
 
   const applyCaptionSizeToPreview = () => {
     if (!clipPreview) return;
@@ -449,6 +553,23 @@ export default function AdminMomentClips({
   };
 
   const filmoraMode = Boolean(template && moments.length > 0);
+
+  const exportBusyAt = previewBusyAt ?? clipBusyAt;
+  const exportingMoment =
+    exportBusyAt != null
+      ? (liveMoment?.timestampSeconds === exportBusyAt
+          ? liveMoment
+          : moments.find((m) => m.timestampSeconds === exportBusyAt))
+      : null;
+
+  const exportAspectLabel =
+    template?.aspectRatio === "reel"
+      ? "9:16"
+      : template?.aspectRatio === "landscape"
+        ? "16:9"
+        : template?.aspectRatio === "square"
+          ? "1:1"
+          : undefined;
 
   const templateInspector = template ? (
     <div className="pv-filmora-inspector-stack">
@@ -971,10 +1092,44 @@ export default function AdminMomentClips({
       )}
 
       {episode && moments.length === 0 && !loadError && (
-        <p className="pv-admin-empty">
-          No moments on this scorecard yet. On the episode page, run{" "}
-          <strong>Find lines &amp; moments</strong> first.
-        </p>
+        <section className="pv-admin-moments-empty">
+          <p>
+            No clip moments yet for{" "}
+            <strong>{title ?? "this scorecard"}</strong>. Find highlight lines
+            from the transcript, then open them in the clip studio.
+          </p>
+          {transcriptHint && (
+            <p className="pv-clip-editor-note">{transcriptHint}</p>
+          )}
+          {!geminiReady && (
+            <p className="pv-admin-error">
+              Set <code>GEMINI_API_KEY</code> in <code>backend/.env</code> and
+              restart the server, or save a Gemini key on the{" "}
+              <a href="/">home page</a>.
+            </p>
+          )}
+          {geminiReady && !geminiConfigured && storedGeminiKey.trim() && (
+            <p className="pv-clip-editor-note">
+              Using your Gemini key from the home page (server key not set).
+            </p>
+          )}
+          <button
+            type="button"
+            className="pv-admin-moments-extract-btn"
+            disabled={momentsExtractBusy || !geminiReady}
+            onClick={() => void extractMoments()}
+          >
+            {momentsExtractBusy
+              ? "Finding moments…"
+              : "Find lines & moments, open studio"}
+          </button>
+          {momentsExtractError && (
+            <p className="pv-admin-error">{momentsExtractError}</p>
+          )}
+          {momentsExtractNotice && (
+            <p className="pv-admin-ok">{momentsExtractNotice}</p>
+          )}
+        </section>
       )}
 
       {filmoraMode && template && (
@@ -1020,7 +1175,7 @@ export default function AdminMomentClips({
                   type="button"
                   className="is-accent"
                   disabled={previewBusyAt === liveMoment.timestampSeconds}
-                  onClick={() => void previewClip(liveMoment)}
+                  onClick={() => void exportMp4(liveMoment)}
                 >
                   <Download size={14} aria-hidden />
                   {previewBusyAt === liveMoment.timestampSeconds
@@ -1028,6 +1183,14 @@ export default function AdminMomentClips({
                     : "Export MP4"}
                 </button>
               )}
+              {clipPreview &&
+                liveMoment?.timestampSeconds ===
+                  clipPreview.timestampSeconds && (
+                  <button type="button" onClick={downloadClipPreview}>
+                    <Download size={14} aria-hidden />
+                    Download again
+                  </button>
+                )}
             </div>
           </header>
 
@@ -1036,6 +1199,22 @@ export default function AdminMomentClips({
           )}
           {templateNotice && (
             <p className="pv-admin-ok pv-filmora-notice">{templateNotice}</p>
+          )}
+          {exportReadyFile && clipPreview && !exportBusyAt && (
+            <div className="pv-filmora-export-done" role="status">
+              <p>
+                Export complete — <strong>{exportReadyFile}</strong>
+              </p>
+              <p className="pv-filmora-export-done-hint">
+                Your browser should save the MP4. If nothing appeared in
+                Downloads, click below (browsers often block auto-download after
+                a long render).
+              </p>
+              <button type="button" onClick={downloadClipPreview}>
+                <Download size={14} aria-hidden />
+                Download MP4
+              </button>
+            </div>
           )}
 
           <div className="pv-filmora-workspace">
@@ -1068,16 +1247,53 @@ export default function AdminMomentClips({
             </aside>
 
             <main className="pv-filmora-viewport">
-              <span className="pv-filmora-viewport-meta">
-                Preview ·{" "}
-                {template.aspectRatio === "reel"
-                  ? "9:16"
-                  : template.aspectRatio === "landscape"
-                    ? "16:9"
-                    : "1:1"}{" "}
-                template
-              </span>
-              {livePlan && liveMoment ? (
+              <div className="pv-filmora-viewport-head">
+                <div
+                  className="pv-filmora-viewport-mode"
+                  role="tablist"
+                  aria-label="Preview source"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewportMode === "live"}
+                    className={
+                      viewportMode === "live"
+                        ? "pv-filmora-viewport-tab is-active"
+                        : "pv-filmora-viewport-tab"
+                    }
+                    onClick={() => setViewportMode("live")}
+                  >
+                    Live edit
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewportMode === "export"}
+                    disabled={
+                      !clipPreview ||
+                      clipPreview.timestampSeconds !==
+                        liveMoment?.timestampSeconds
+                    }
+                    className={
+                      viewportMode === "export"
+                        ? "pv-filmora-viewport-tab is-active"
+                        : "pv-filmora-viewport-tab"
+                    }
+                    onClick={() => setViewportMode("export")}
+                  >
+                    Exported MP4
+                  </button>
+                </div>
+                <span className="pv-filmora-viewport-meta">
+                  {template.aspectRatio === "reel"
+                    ? "9:16"
+                    : template.aspectRatio === "landscape"
+                      ? "16:9"
+                      : "1:1"}
+                </span>
+              </div>
+              {livePlan && liveMoment && viewportMode === "live" ? (
                 <ClipLivePreview
                   ref={livePreviewRef}
                   layout="filmora"
@@ -1095,26 +1311,33 @@ export default function AdminMomentClips({
                     patchTemplate({ quotePosX: x, quotePosY: y })
                   }
                 />
+              ) : clipPreview &&
+                liveMoment &&
+                viewportMode === "export" &&
+                clipPreview.timestampSeconds === liveMoment.timestampSeconds ? (
+                <div className="pv-filmora-viewport-inner">
+                  <div
+                    className={`pv-filmora-baked-frame is-${template.aspectRatio}`}
+                  >
+                    <video
+                      key={clipPreview.url}
+                      className="pv-filmora-baked-video"
+                      src={clipPreview.url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                    />
+                  </div>
+                  {clipPreviewCacheHint && (
+                    <p className="pv-filmora-baked-hint">
+                      {clipPreviewCacheHint}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <div className="pv-filmora-viewport-empty">
                   <p>Select a moment from the media pool →</p>
                 </div>
-              )}
-              {clipPreview && liveMoment && (
-                <details className="pv-filmora-baked-drawer">
-                  <summary>Baked MP4 ready</summary>
-                  <video
-                    key={clipPreview.url}
-                    className="pv-clip-render-preview-video"
-                    src={clipPreview.url}
-                    controls
-                    playsInline
-                    preload="metadata"
-                  />
-                  {clipPreviewCacheHint && (
-                    <p className="pv-clip-editor-note">{clipPreviewCacheHint}</p>
-                  )}
-                </details>
               )}
             </main>
 
@@ -1148,7 +1371,14 @@ export default function AdminMomentClips({
             </aside>
           </div>
 
-          {livePlan && (
+          <ClipExportLoader
+            open={exportBusyAt != null}
+            momentTime={exportingMoment?.formattedTime}
+            momentLabel={exportingMoment?.label}
+            aspectLabel={exportAspectLabel}
+          />
+
+          {livePlan && viewportMode === "live" && (
             <ClipEditorTimeline
               duration={livePlan.durationSeconds}
               relSeconds={studioPlayback.relSeconds}

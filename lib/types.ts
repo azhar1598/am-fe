@@ -91,6 +91,7 @@ export const episodeAnalysisSchema = z.object({
   isLiveRecording: z.boolean().optional(),
   chapterSource: z.enum(["youtube", "description", "inferred"]).optional(),
   transcriptMoments: transcriptMomentsSchema.optional(),
+  adminArchivedAt: z.string().datetime().optional(),
 });
 
 export type EpisodeAnalysis = z.infer<typeof episodeAnalysisSchema>;

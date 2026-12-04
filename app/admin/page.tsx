@@ -1,12 +1,20 @@
-import type { Metadata } from "next";
+"use client";
 
-import AdminDashboard from "@/components/podverdict/AdminDashboard";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 
-export const metadata: Metadata = {
-  title: "Admin dashboard",
-  robots: { index: false, follow: false },
-};
+import { ADMIN_ROUTES } from "@/lib/adminRoutes";
 
-export default function AdminPage() {
-  return <AdminDashboard />;
+export default function AdminIndexPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    const q = searchParams.toString();
+    router.replace(
+      `${ADMIN_ROUTES.scorecards}${q ? `?${q}` : ""}`,
+    );
+  }, [router, searchParams]);
+
+  return null;
 }

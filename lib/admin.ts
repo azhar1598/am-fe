@@ -4,6 +4,8 @@ export const ADMIN_KEY_STORAGE = "podverdict-admin-key";
 
 export type AdminPublishStatus = {
   adminConfigured: boolean;
+  geminiConfigured?: boolean;
+  youtubeDiscoverConfigured?: boolean;
   ayrshareConfigured: boolean;
   webhookConfigured: boolean;
   publicSiteUrl: string;
@@ -27,7 +29,10 @@ export type AdminEpisodeSummary = {
   signalToNoiseScore: number;
   checksCount: number;
   createdAt: string;
+  archivedAt: string | null;
 };
+
+export type AdminEpisodeFilter = "active" | "archived" | "all";
 
 export type AdminSocialPost = {
   id: string;
@@ -87,15 +92,160 @@ export async function fetchAdminStatus(
   return adminJson<AdminPublishStatus>("/api/admin/status", adminKey);
 }
 
+export type DiscoverPodcastItem = {
+  videoId: string;
+  youtubeUrl: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  publishedAt: string | null;
+  viewCount: number | null;
+  alreadyAnalyzed: boolean;
+  analyzedSlug: string | null;
+};
+
+export type DiscoverPodcasterOption = {
+  id: string;
+  label: string;
+  handle: string;
+  channelId?: string;
+  hint?: string;
+};
+
+export type DiscoverPodcastsResult = {
+  source: "youtube_api" | "yt_dlp";
+  query: string;
+  podcaster?: { id: string; label: string; handle: string };
+  items: DiscoverPodcastItem[];
+  notice?: string;
+};
+
+export async function fetchDiscoverPodcasters(
+  adminKey: string,
+): Promise<DiscoverPodcasterOption[]> {
+  const data = await adminJson<{ podcasters?: DiscoverPodcasterOption[] }>(
+    "/api/admin/discover/podcasters",
+    adminKey,
+  );
+  return data?.podcasters ?? [];
+}
+
+export async function fetchDiscoverPodcasts(
+  adminKey: string,
+  options: {
+    podcasterId: string;
+    q?: string;
+    days?: number;
+    limit?: number;
+  },
+): Promise<DiscoverPodcastsResult | null> {
+  const params = new URLSearchParams();
+  params.set("podcaster", options.podcasterId);
+  if (options?.q) params.set("q", options.q);
+  if (options?.days) params.set("days", String(options.days));
+  if (options?.limit) params.set("limit", String(options.limit));
+  const qs = params.toString();
+  return adminJson<DiscoverPodcastsResult>(
+    `/api/admin/discover/podcasts${qs ? `?${qs}` : ""}`,
+    adminKey,
+  );
+}
+
+export async function analyzeYoutubeAsAdmin(
+  adminKey: string,
+  youtubeUrl: string,
+): Promise<
+  | { ok: true; slug: string; cached: boolean; episodeUrl: string }
+  | { ok: false; message: string }
+> {
+  const response = await fetch(`${getApiUrl()}/api/admin/analyze`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...adminHeaders(adminKey),
+    },
+    body: JSON.stringify({ youtubeUrl }),
+  });
+  const data = (await response.json().catch(() => ({}))) as {
+    slug?: string;
+    cached?: boolean;
+    episodeUrl?: string;
+    message?: string;
+  };
+  if (!response.ok) {
+    return { ok: false, message: data.message ?? "Analysis failed." };
+  }
+  if (!data.slug || !data.episodeUrl) {
+    return { ok: false, message: "Unexpected server response." };
+  }
+  return {
+    ok: true,
+    slug: data.slug,
+    cached: Boolean(data.cached),
+    episodeUrl: data.episodeUrl,
+  };
+}
+
 export async function fetchAdminEpisodes(
   adminKey: string,
   limit = 100,
+  filter: AdminEpisodeFilter = "all",
 ): Promise<AdminEpisodeSummary[]> {
+  const params = new URLSearchParams();
+  params.set("limit", String(limit));
+  params.set("filter", filter);
   const data = await adminJson<{ episodes?: AdminEpisodeSummary[] }>(
-    `/api/admin/episodes?limit=${limit}`,
+    `/api/admin/episodes?${params.toString()}`,
     adminKey,
   );
   return data?.episodes ?? [];
+}
+
+async function adminMutation(
+  adminKey: string,
+  path: string,
+  init: RequestInit,
+): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  const response = await fetch(`${getApiUrl()}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...adminHeaders(adminKey),
+      ...(init.headers ?? {}),
+    },
+  });
+  const data = (await response.json().catch(() => ({}))) as {
+    message?: string;
+  };
+  if (!response.ok) {
+    return { ok: false, message: data.message ?? "Request failed." };
+  }
+  return { ok: true, message: data.message ?? "Done." };
+}
+
+function adminEpisodePath(slug: string, suffix = "") {
+  return `/api/admin/episodes/${encodeURIComponent(slug)}${suffix}`;
+}
+
+export function archiveAdminEpisode(adminKey: string, slug: string) {
+  return adminMutation(adminKey, adminEpisodePath(slug, "/archive"), {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function restoreAdminEpisode(adminKey: string, slug: string) {
+  return adminMutation(adminKey, adminEpisodePath(slug, "/restore"), {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function deleteAdminEpisode(adminKey: string, slug: string) {
+  return adminMutation(adminKey, adminEpisodePath(slug), {
+    method: "DELETE",
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
 }
 
 export async function fetchAdminSocialPosts(
